@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PCPOS Lisans Ödeme</title>
+  <style>
+    :root { --bg:#eef2f6; --card:#fff; --line:#ccd7e0; --text:#102634; --muted:#5c6f7e; --brand:#0f7b8f; --brand2:#0a6272; --ok:#1f7a4e; --err:#b63d3d; }
+    *{box-sizing:border-box;font-family:Segoe UI,Arial,sans-serif}
+    body{margin:0;background:radial-gradient(circle at top left,#f7fafc,var(--bg));color:var(--text)}
+    .wrap{max-width:920px;margin:20px auto;padding:0 12px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+    h1{margin:0 0 8px;font-size:28px}
+    .muted{color:var(--muted);font-size:13px}
+    .form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+    .full{grid-column:1/-1}
+    input,select,button{height:42px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:14px;background:#fff}
+    button{cursor:pointer;font-weight:700;background:#eaf1f6}
+    .primary{color:#fff;border-color:#0a5968;background:linear-gradient(180deg,var(--brand),var(--brand2))}
+    .row{display:flex;gap:8px;flex-wrap:wrap}
+    .pill{border:1px dashed var(--line);border-radius:999px;padding:6px 10px;font-size:12px}
+    .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+    .actions a{display:inline-block;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:#173344;text-decoration:none;font-weight:700}
+    .ok{color:var(--ok);font-weight:700}
+    .err{color:var(--err);font-weight:700}
+    .popup-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:9999;padding:20px}
+    .popup-backdrop.show{display:flex}
+    .popup-card{width:min(760px,100%);background:#fff;border:3px solid #0f7b8f;border-radius:16px;padding:26px 20px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.28)}
+    .popup-title{font-size:42px;font-weight:900;line-height:1.1;margin:0}
+    .popup-title.success{color:#1f7a4e}
+    .popup-title.error{color:#b63d3d}
+    .popup-close{margin-top:18px;min-width:150px;height:48px;border-radius:10px;border:1px solid #c7d5df;background:#eef4f8;font-size:20px;font-weight:800;cursor:pointer}
+    @media(max-width:760px){.form{grid-template-columns:1fr}.popup-title{font-size:30px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" style="padding:10px;">
+      <a href="./index.html" style="margin-right:8px;">Yönetim Paneli</a>
+      <a href="./finance-admin.html">Finans Yönetimi</a>
+    </div>
+
+    <div class="card">
+      <h1>Lisans Ödeme Ekranı</h1>
+      <div class="muted">Müşteri kaydı yoksa “Kayıt Ol” ile kayıt sayfasına geçin. Kayıtta lisans no otomatik oluşturulur.</div>
+      <div class="actions">
+        <a id="registerLink" href="./customer-register.html">Kayıt Ol</a>
+      </div>
+
+      <div class="form">
+        <input id="identityNo" class="full" placeholder="T.C. / Vergi No" />
+        <button id="loadBtn">Lisans Bilgisi Getir</button>
+        <select id="provider">
+          <option value="iyzico">iyzico</option>
+          <option value="odeal">ödeal</option>
+          <option value="manual" selected>manual-test</option>
+        </select>
+        <input id="providerPaymentId" placeholder="Provider Ödeme ID" />
+        <input id="authCode" placeholder="Onay Kodu (auth_code)" />
+        <input id="rrn" placeholder="RRN (opsiyonel)" />
+      </div>
+
+      <div class="row" style="margin-top:10px">
+        <span class="pill" id="customerInfo">Müşteri: -</span>
+        <span class="pill" id="licenseInfo">Lisans: -</span>
+        <span class="pill" id="expireInfo">Bitiş: -</span>
+        <span class="pill" id="remainingInfo">Kalan: -</span>
+        <span class="pill" id="priceInfo">Fiyat: -</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="form">
+        <select id="paymentType">
+          <option value="monthly">Aylık</option>
+          <option value="yearly">Yıllık</option>
+          <option value="perpetual">Süresiz</option>
+        </select>
+        <input id="monthCount" type="number" min="1" step="1" value="1" placeholder="Aylık için ay adedi" />
+        <input id="calculatedAmount" class="full" placeholder="Tutar" readonly />
+        <button id="payBtn" class="primary full">Ödemeyi İşle ve Lisansı Güncelle</button>
+      </div>
+      <div id="result" class="muted" style="margin-top:10px;">Hazır</div>
+    </div>
+  </div>
+
+  <div id="paymentPopup" class="popup-backdrop">
+    <div class="popup-card">
+      <p id="paymentPopupTitle" class="popup-title success">Ödeme tamamlandı ve lisans süresi uzatıldı</p>
+      <button id="paymentPopupClose" class="popup-close">Tamam</button>
+    </div>
+  </div>
+
+  <script>
+    const identityNo = document.getElementById("identityNo");
+    const provider = document.getElementById("provider");
+    const providerPaymentId = document.getElementById("providerPaymentId");
+    const authCode = document.getElementById("authCode");
+    const rrn = document.getElementById("rrn");
+    const result = document.getElementById("result");
+    const customerInfo = document.getElementById("customerInfo");
+    const licenseInfo = document.getElementById("licenseInfo");
+    const expireInfo = document.getElementById("expireInfo");
+    const remainingInfo = document.getElementById("remainingInfo");
+    const priceInfo = document.getElementById("priceInfo");
+    const paymentType = document.getElementById("paymentType");
+    const monthCount = document.getElementById("monthCount");
+    const calculatedAmount = document.getElementById("calculatedAmount");
+    const payBtn = document.getElementById("payBtn");
+    const registerLink = document.getElementById("registerLink");
+    const paymentPopup = document.getElementById("paymentPopup");
+    const paymentPopupTitle = document.getElementById("paymentPopupTitle");
+    const paymentPopupClose = document.getElementById("paymentPopupClose");
+
+    let quote = null;
+
+    function setResult(text, ok = true) {
+      result.className = ok ? "ok" : "err";
+      result.textContent = text;
+    }
+
+    function showPaymentPopup(ok, message) {
+      paymentPopupTitle.textContent = message || (ok ? "Ödeme tamamlandı ve lisans süresi uzatıldı" : "Ödeme tamamlanamadı");
+      paymentPopupTitle.className = ok ? "popup-title success" : "popup-title error";
+      paymentPopup.classList.add("show");
+    }
+    function hidePaymentPopup() { paymentPopup.classList.remove("show"); }
+
+    function updateAmount() {
+      if (!quote || !quote.prices) return;
+      const type = paymentType.value;
+      const monthly = Number(quote.prices.monthly || 1500);
+      const yearly = Number(quote.prices.yearly || 15000);
+      const perpetual = Number(quote.prices.perpetual || 25000);
+      const months = Math.max(1, Number(monthCount.value || 1));
+      if (type === "monthly") {
+        monthCount.disabled = false;
+        calculatedAmount.value = `${(monthly * months).toLocaleString("tr-TR")} ₺`;
+      } else if (type === "yearly") {
+        monthCount.disabled = true;
+        monthCount.value = "1";
+        calculatedAmount.value = `${yearly.toLocaleString("tr-TR")} ₺`;
+      } else {
+        monthCount.disabled = true;
+        monthCount.value = "1";
+        calculatedAmount.value = `${perpetual.toLocaleString("tr-TR")} ₺`;
+      }
+    }
+
+    function fillQuote(data) {
+      quote = data;
+      customerInfo.textContent = `Müşteri: ${data.customer_name || "-"}`;
+      licenseInfo.textContent = `Lisans: ${data.license_key || "-"}`;
+      expireInfo.textContent = `Bitiş: ${data.expires_at ? new Date(data.expires_at).toLocaleString("tr-TR") : "Süresiz"}`;
+      remainingInfo.textContent = `Kalan: ${data.remaining_text || "-"}`;
+      priceInfo.textContent = `Aylık: ${Number(data.prices.monthly).toLocaleString("tr-TR")} | Yıllık: ${Number(data.prices.yearly).toLocaleString("tr-TR")} | Süresiz: ${Number(data.prices.perpetual).toLocaleString("tr-TR")} ₺`;
+      updateAmount();
+    }
+
+    function openRegister(identity) {
+      const q = new URLSearchParams();
+      if (identity) q.set("identity", identity);
+      location.href = `./customer-register.html?${q.toString()}`;
+    }
+
+    async function loadQuote() {
+      const id = (identityNo.value || "").trim();
+      if (!id) return setResult("T.C./Vergi No giriniz.", false);
+      try {
+        const res = await fetch("/api/license-payment/quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identity_no: id })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (data && data.needs_registration) {
+            setResult("Müşteri kaydı bulunamadı. Kayıt Ol butonu ile müşteri oluşturun.", false);
+            return;
+          }
+          throw new Error(data.message || data.detail || "Lisans bilgisi alınamadı");
+        }
+        fillQuote(data);
+        setResult(data.license_created ? "Yeni lisans oluşturuldu." : "Lisans bilgisi yüklendi.");
+      } catch (err) {
+        quote = null;
+        setResult(err.message || "Hata oluştu", false);
+      }
+    }
+
+    async function complete() {
+      const id = (identityNo.value || "").trim();
+      if (!id) return setResult("T.C./Vergi No giriniz.", false);
+      if (!providerPaymentId.value.trim()) providerPaymentId.value = `${provider.value}-${Date.now()}`;
+
+      const type = paymentType.value;
+      const months = Math.max(1, Number(monthCount.value || 1));
+      const monthly = Number(quote?.prices?.monthly || 1500);
+      const yearly = Number(quote?.prices?.yearly || 15000);
+      const perpetual = Number(quote?.prices?.perpetual || 25000);
+      const amount = type === "monthly" ? monthly * months : (type === "yearly" ? yearly : perpetual);
+
+      try {
+        const res = await fetch("/api/license-payment/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            identity_no: id,
+            license_key: quote?.license_key || "",
+            provider: provider.value,
+            provider_payment_id: providerPaymentId.value.trim(),
+            payment_type: type,
+            month_count: months,
+            amount,
+            currency: "TRY",
+            auth_code: authCode.value.trim() || null,
+            rrn: rrn.value.trim() || null,
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (data && data.needs_registration) {
+            setResult("Müşteri kaydı yok. Önce Kayıt Ol ile kayıt oluşturun.", false);
+            return;
+          }
+          throw new Error(data.message || data.detail || "Ödeme işlenemedi");
+        }
+        const successMessage = data.license_created
+          ? "Ödeme tamamlandı, yeni lisans oluşturuldu ve süresi uzatıldı"
+          : "Ödeme tamamlandı ve lisans süresi uzatıldı";
+        setResult(`Başarılı. Tür: ${data.payment_type}. Kalan süre: ${data.remaining_text}`);
+        showPaymentPopup(true, successMessage);
+        await loadQuote();
+      } catch (err) {
+        setResult(err.message || "Ödeme hatası", false);
+        showPaymentPopup(false, "Ödeme tamamlanamadı");
+      }
+    }
+
+    document.getElementById("loadBtn").addEventListener("click", loadQuote);
+    payBtn.addEventListener("click", async () => {
+      if (!quote) await loadQuote();
+      if (!quote) return;
+      await complete();
+    });
+    paymentType.addEventListener("change", updateAmount);
+    monthCount.addEventListener("input", updateAmount);
+    paymentPopupClose.addEventListener("click", hidePaymentPopup);
+    paymentPopup.addEventListener("click", (e) => { if (e.target === paymentPopup) hidePaymentPopup(); });
+    registerLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      openRegister((identityNo.value || "").trim());
+    });
+
+    const qs = new URLSearchParams(location.search);
+    const qIdentity = qs.get("identity") || "";
+    const qRegistered = qs.get("registered") === "1";
+    if (qIdentity) {
+      identityNo.value = qIdentity;
+      loadQuote();
+    }
+    if (qRegistered) {
+      showPaymentPopup(true, "Müşteri kaydı yapıldı ve lisans numarası oluşturuldu. Şimdi ödeme yapabilirsiniz.");
+    }
+  </script>
+</body>
+</html>

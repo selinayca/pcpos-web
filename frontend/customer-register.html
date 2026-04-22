@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Müşteri Kayıt</title>
+  <style>
+    :root{--bg:#eef2f6;--card:#fff;--line:#ccd7e0;--text:#102634;--muted:#5c6f7e;--brand:#0f7b8f;--brand2:#0a6272}
+    *{box-sizing:border-box;font-family:Segoe UI,Arial,sans-serif}
+    body{margin:0;background:radial-gradient(circle at top left,#f7fafc,var(--bg));color:var(--text)}
+    .wrap{max-width:760px;margin:20px auto;padding:0 12px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
+    h1{margin:0 0 8px;font-size:28px}
+    .muted{color:var(--muted);font-size:13px}
+    .form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+    .full{grid-column:1/-1}
+    input,button{height:44px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font-size:14px}
+    button{cursor:pointer;font-weight:800}
+    .primary{color:#fff;border-color:#0a5968;background:linear-gradient(180deg,var(--brand),var(--brand2))}
+    .row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+    .row a{display:inline-block;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:#173344;text-decoration:none;font-weight:700}
+    .license-box{margin-top:10px;border:1px dashed var(--line);border-radius:10px;padding:10px;font-size:18px;font-weight:900}
+    @media (max-width:760px){.form{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="row">
+      <a href="./license-payment.html">Lisans Ödeme</a>
+      <a href="./index.html">Yönetim Paneli</a>
+    </div>
+    <div class="card">
+      <h1>Müşteri Kayıt</h1>
+      <div class="muted">Kayıt sonrası lisans numarası otomatik oluşturulur ve ödeme ekranına aktarılır.</div>
+      <div class="form">
+        <input id="tcNo" class="full" placeholder="T.C. / Vergi No" />
+        <input id="fullName" class="full" placeholder="Ad Soyad" />
+        <input id="company" class="full" placeholder="Firma Adı" />
+        <input id="email" class="full" placeholder="Mail" />
+        <input id="gsm" class="full" placeholder="GSM" />
+        <button id="saveBtn" class="primary full">Kaydet</button>
+      </div>
+      <div id="msg" class="muted" style="margin-top:8px;">Hazır</div>
+      <div id="licenseBox" class="license-box full" style="display:none"></div>
+      <button id="goPaymentBtn" class="primary full" style="margin-top:10px;display:none">Ödeme Ekranına Geç</button>
+    </div>
+  </div>
+
+  <script>
+    const RES_KEY = "pcpos_web_resellers";
+    const CUS_KEY = "pcpos_web_customers";
+    const LIC_KEY = "pcpos_web_licenses";
+
+    const tcNo = document.getElementById("tcNo");
+    const fullName = document.getElementById("fullName");
+    const company = document.getElementById("company");
+    const email = document.getElementById("email");
+    const gsm = document.getElementById("gsm");
+    const msg = document.getElementById("msg");
+    const licenseBox = document.getElementById("licenseBox");
+    const goPaymentBtn = document.getElementById("goPaymentBtn");
+
+    let createdIdentity = "";
+    let createdLicense = "";
+
+    const load = (k) => JSON.parse(localStorage.getItem(k) || "[]");
+    const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+    const makeId = () => (self.crypto && crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random()}`);
+    const normalizeIdentity = (v) => String(v || "").replace(/\D+/g, "");
+
+    function createLicenseKey(identity) {
+      const now = new Date();
+      const prefix = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}`;
+      const set = new Set(load(LIC_KEY).map(x => String(x.licenseKey || "")));
+      while (true) {
+        const suffix = Array.from({ length: 10 }, () => Math.floor(Math.random() * 10)).join("");
+        const key = `${prefix}${suffix}`;
+        if (!set.has(key)) return key;
+      }
+    }
+
+    function isLegacyLicenseKey(key) {
+      return String(key || "").toUpperCase().startsWith("PCPOS-TC-");
+    }
+
+    function ensureBarkodCenterReseller() {
+      const resellers = load(RES_KEY);
+      let r = resellers.find(x => String(x.company || "").trim().toLowerCase() === "barkod center");
+      if (!r) {
+        r = { id: makeId(), company: "Barkod Center", email: "barkodcenter@pcpos.local", phone: "", tcNo: "", taxNo: "" };
+        resellers.push(r);
+        save(RES_KEY, resellers);
+      }
+      return r;
+    }
+
+    async function postAny(path, payload) {
+      const bases = ["", "http://127.0.0.1:8020"];
+      let lastErr = null;
+      for (const base of bases) {
+        try {
+          const res = await fetch(`${base}${path}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          let data = {};
+          try { data = await res.json(); } catch {}
+          if (!res.ok) {
+            const err = new Error(data.message || data.detail || `HTTP ${res.status}`);
+            err.status = res.status;
+            throw err;
+          }
+          return data;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr || new Error("Sunucuya ulaşılamadı.");
+    }
+
+    async function legacyRegister(identity, name, fir, mail, phone) {
+      const reseller = ensureBarkodCenterReseller();
+      const idNorm = normalizeIdentity(identity);
+
+      const customers = load(CUS_KEY);
+      let c = customers.find(x => normalizeIdentity(x.tcNo || x.taxNo) === idNorm);
+      if (!c) {
+        c = { id: makeId(), resellerId: reseller.id, company: fir, contact: name, email: mail, phone: phone, tcNo: idNorm, taxNo: "" };
+        customers.push(c);
+      } else {
+        c.resellerId = reseller.id;
+        c.company = fir;
+        c.contact = name;
+        c.email = mail;
+        c.phone = phone;
+        c.tcNo = idNorm;
+        c.taxNo = "";
+      }
+      save(CUS_KEY, customers);
+
+      const licenses = load(LIC_KEY);
+      let lic = licenses.find(x => String(x.customerId) === String(c.id));
+      if (!lic) {
+        const now = new Date().toISOString();
+        lic = {
+          id: makeId(),
+          customerId: c.id,
+          type: "monthly",
+          termCount: 1,
+          startDate: now,
+          endDate: now,
+          licenseKey: createLicenseKey(idNorm),
+          manualStatus: "active",
+        };
+        licenses.push(lic);
+        save(LIC_KEY, licenses);
+      } else if (isLegacyLicenseKey(lic.licenseKey)) {
+        lic.licenseKey = createLicenseKey(idNorm);
+        save(LIC_KEY, licenses);
+      }
+
+      await postAny("/api/sync", {
+        resellers: load(RES_KEY),
+        customers: load(CUS_KEY),
+        licenses: load(LIC_KEY),
+      });
+
+      return { identity_no: idNorm, license_key: lic.licenseKey };
+    }
+
+    async function registerCustomer() {
+      const identity = (tcNo.value || "").trim();
+      const name = (fullName.value || "").trim();
+      const fir = (company.value || "").trim();
+      const mail = (email.value || "").trim();
+      const phone = (gsm.value || "").trim();
+      if (!identity || !name || !fir || !mail || !phone) {
+        msg.textContent = "T.C./Vergi No, Ad Soyad, Firma Adı, Mail ve GSM zorunludur.";
+        return;
+      }
+      try {
+        msg.textContent = "Kayıt yapılıyor...";
+        let data = null;
+        try {
+          data = await postAny("/api/license-payment/register-customer", {
+            identity_no: identity,
+            company: fir,
+            contact: name,
+            email: mail,
+            gsm: phone
+          });
+        } catch (e) {
+          if (e && e.status === 404) {
+            data = await legacyRegister(identity, name, fir, mail, phone);
+          } else {
+            throw e;
+          }
+        }
+
+        createdIdentity = data.identity_no || identity;
+        createdLicense = data.license_key || "";
+        msg.textContent = "Kayıt tamamlandı.";
+        licenseBox.style.display = "block";
+        licenseBox.textContent = `Oluşturulan Lisans No: ${createdLicense || "-"}`;
+        goPaymentBtn.style.display = "block";
+      } catch (e) {
+        msg.textContent = e.message || "Kayıt başarısız";
+      }
+    }
+
+    function goToPayment() {
+      const q = new URLSearchParams();
+      if (createdIdentity) q.set("identity", createdIdentity);
+      if (createdLicense) q.set("license", createdLicense);
+      q.set("registered", "1");
+      location.href = `./license-payment.html?${q.toString()}`;
+    }
+
+    document.getElementById("saveBtn").addEventListener("click", registerCustomer);
+    goPaymentBtn.addEventListener("click", goToPayment);
+
+    const qs = new URLSearchParams(location.search);
+    const identity = qs.get("identity") || "";
+    if (identity) tcNo.value = identity;
+  </script>
+</body>
+</html>
